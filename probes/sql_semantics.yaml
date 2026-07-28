@@ -1,0 +1,147 @@
+# Semantic probes: identical SQL, executed on every engine, results compared.
+#
+# These are NOT performance tests. Each probe has a deterministic answer that
+# does not depend on hardware, cache state, or concurrency — which is exactly
+# why this study is valid on shared serverless compute where a timing benchmark
+# would not be.
+#
+# A probe is interesting when engines DISAGREE. Agreement is the boring
+# (and reassuring) outcome. Divergence is the finding: it means SQL that is
+# correct on one lakehouse engine silently returns something else on another,
+# and anyone migrating between them inherits a bug they cannot see.
+#
+# `expected_by_standard` records what SQL:2016 requires, where it says anything.
+# It is a reference point, not a pass/fail: several of these are explicitly
+# implementation-defined, and knowing WHICH are undefined is half the value.
+
+probes:
+
+  # --- Three-valued logic ---------------------------------------------
+  - id: null_equals_null
+    group: three_valued_logic
+    sql: "SELECT (NULL = NULL) AS r"
+    expected_by_standard: "NULL"
+    why: >
+      The foundational 3VL rule. An engine returning FALSE here has collapsed
+      unknown into false, and every outer-join and NOT IN result downstream is
+      suspect.
+
+  - id: null_not_distinct_from_null
+    group: three_valued_logic
+    sql: "SELECT (NULL IS NOT DISTINCT FROM NULL) AS r"
+    expected_by_standard: "true"
+    why: >
+      The 2VL identity predicate. Franconi's point: this is the operator that
+      actually means equality-including-null. Prior work on this corpus found
+      it is a PostgreSQL optimizer cliff rather than an intrinsic cost.
+
+  - id: not_in_with_null
+    group: three_valued_logic
+    sql: "SELECT 1 WHERE 1 NOT IN (2, NULL)"
+    expected_by_standard: "no rows"
+    why: >
+      The classic silent-wrong-answer. NOT IN over a nullable column returns
+      nothing, not everything. The single most common production SQL bug that
+      no error message announces.
+
+  - id: null_ordering_asc
+    group: three_valued_logic
+    sql: "SELECT x FROM (VALUES (1),(NULL),(2)) AS t(x) ORDER BY x ASC"
+    expected_by_standard: "implementation-defined"
+    why: >
+      SQL leaves NULL ordering to the implementation. Engines genuinely differ,
+      and a migration silently reorders every paginated query.
+
+  # --- Aggregates over emptiness --------------------------------------
+  - id: sum_of_no_rows
+    group: aggregates
+    sql: "SELECT SUM(x) AS r FROM (VALUES (1)) AS t(x) WHERE false"
+    expected_by_standard: "NULL"
+    why: >
+      SUM over an empty set is NULL, not 0. Dashboards that coalesce this to
+      zero cannot distinguish 'no data' from 'genuinely zero'.
+
+  - id: count_star_of_no_rows
+    group: aggregates
+    sql: "SELECT COUNT(*) AS r FROM (VALUES (1)) AS t(x) WHERE false"
+    expected_by_standard: "0"
+    why: COUNT is the exception — it returns 0 where SUM returns NULL.
+
+  - id: count_column_with_nulls
+    group: aggregates
+    sql: "SELECT COUNT(x) AS r FROM (VALUES (1),(NULL),(2)) AS t(x)"
+    expected_by_standard: "2"
+    why: COUNT(col) skips NULLs; COUNT(*) does not.
+
+  - id: avg_ignores_nulls
+    group: aggregates
+    sql: "SELECT AVG(x) AS r FROM (VALUES (1),(NULL),(3)) AS t(x)"
+    expected_by_standard: "2"
+    why: >
+      AVG divides by the non-NULL count, so it is 2 and not 1.33. Whether that
+      is what the business meant is a different question.
+
+  # --- Arithmetic and coercion ----------------------------------------
+  - id: integer_division
+    group: arithmetic
+    sql: "SELECT 7 / 2 AS r"
+    expected_by_standard: "implementation-defined"
+    why: >
+      Integer division or float? Engines split on this and the difference is
+      silent. A revenue-per-user metric can be wrong by a rounding.
+
+  - id: division_by_zero
+    group: arithmetic
+    sql: "SELECT 1 / 0 AS r"
+    expected_by_standard: "error"
+    why: >
+      The standard says raise. Some engines return NULL or infinity instead,
+      which turns a loud failure into a quiet wrong number.
+
+  - id: string_to_number_coercion
+    group: arithmetic
+    sql: "SELECT '1' + 1 AS r"
+    expected_by_standard: "error"
+    why: >
+      Implicit coercion. Strict engines reject it; permissive ones guess. The
+      permissive ones also guess on '1abc'.
+
+  # --- Strings ---------------------------------------------------------
+  - id: trailing_space_equality
+    group: strings
+    sql: "SELECT ('a' = 'a ') AS r"
+    expected_by_standard: "depends on type (CHAR pads, VARCHAR does not)"
+    why: >
+      CHAR comparison is blank-padded; VARCHAR is not. A dimension key that
+      round-trips through a CHAR column stops joining.
+
+  - id: empty_string_is_not_null
+    group: strings
+    sql: "SELECT ('' IS NULL) AS r"
+    expected_by_standard: "false"
+    why: >
+      Empty string and NULL are distinct everywhere except Oracle. Worth
+      pinning because ingestion often converts one to the other.
+
+  - id: concat_with_null
+    group: strings
+    sql: "SELECT ('a' || NULL) AS r"
+    expected_by_standard: "NULL"
+    why: >
+      NULL propagates through concatenation. Engines that treat it as an empty
+      string silently produce a valid-looking key from incomplete data.
+
+  # --- Grouping --------------------------------------------------------
+  - id: group_by_null
+    group: grouping
+    sql: "SELECT x, COUNT(*) AS n FROM (VALUES (1),(NULL),(NULL)) AS t(x) GROUP BY x ORDER BY x"
+    expected_by_standard: "NULLs form one group"
+    why: >
+      GROUP BY treats all NULLs as a single group, even though NULL = NULL is
+      unknown. One of SQL's genuine internal inconsistencies.
+
+  - id: distinct_with_nulls
+    group: grouping
+    sql: "SELECT COUNT(*) AS r FROM (SELECT DISTINCT x FROM (VALUES (1),(NULL),(NULL)) AS t(x)) s"
+    expected_by_standard: "2"
+    why: DISTINCT also collapses NULLs together.

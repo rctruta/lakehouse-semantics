@@ -1,0 +1,7 @@
+duckdb>=1.5
+deltalake>=1.6
+psycopg[binary]>=3.1
+pyyaml
+pandas
+pyarrow
+# optional: databricks-sql-connector

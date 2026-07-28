@@ -1,0 +1,118 @@
+# Stateful probes: DDL + DML sequences, not scalar expressions.
+#
+# The scalar probes in sql_semantics.yaml test the expression evaluator. These
+# test what happens when data meets a schema — which is where lakehouse engines
+# diverge most, and where the divergence is most expensive, because it happens
+# at write time and is discovered at read time by someone else.
+#
+# Each probe runs: setup (may fail legitimately) -> action -> observe.
+# The `action` is the statement whose behaviour is under test. The `observe`
+# query reports the resulting state. An engine that ERRORS on the action is a
+# valid, and often correct, outcome — strictness is a design position, not a
+# bug, and the point is to record which engines take which position.
+#
+# Every probe cleans up after itself so probes cannot contaminate each other.
+
+probes:
+
+  - id: not_null_constraint_enforced
+    group: constraints
+    setup:
+      - "DROP TABLE IF EXISTS probe_nn"
+      - "CREATE TABLE probe_nn (id INTEGER, name VARCHAR NOT NULL)"
+    action: "INSERT INTO probe_nn VALUES (1, NULL)"
+    observe: "SELECT COUNT(*) FROM probe_nn"
+    teardown: ["DROP TABLE IF EXISTS probe_nn"]
+    expected_by_standard: "error; 0 rows"
+    why: >
+      A NOT NULL column accepting NULL is a silent data-quality failure that
+      every downstream consumer inherits. Delta enforces constraints at write
+      time; some lakehouse formats historically did not, treating the schema as
+      metadata rather than a contract.
+
+  - id: check_constraint_enforced
+    group: constraints
+    setup:
+      - "DROP TABLE IF EXISTS probe_chk"
+      - "CREATE TABLE probe_chk (id INTEGER, qty INTEGER CHECK (qty > 0))"
+    action: "INSERT INTO probe_chk VALUES (1, -5)"
+    observe: "SELECT COUNT(*) FROM probe_chk"
+    teardown: ["DROP TABLE IF EXISTS probe_chk"]
+    expected_by_standard: "error; 0 rows"
+    why: >
+      CHECK constraint support is uneven across lakehouse engines. Where it is
+      accepted syntactically but not enforced, the schema documents a guarantee
+      that does not exist — worse than not declaring it.
+
+  - id: varchar_length_overflow
+    group: types
+    setup:
+      - "DROP TABLE IF EXISTS probe_vc"
+      - "CREATE TABLE probe_vc (s VARCHAR(3))"
+    action: "INSERT INTO probe_vc VALUES ('abcdef')"
+    observe: "SELECT s, LENGTH(s) FROM probe_vc"
+    teardown: ["DROP TABLE IF EXISTS probe_vc"]
+    expected_by_standard: "error"
+    why: >
+      Truncate or raise? Silent truncation corrupts keys — a 'abcdef' order id
+      stored as 'abc' still joins, to the wrong row. Engines genuinely split
+      on this, and several ignore the length entirely.
+
+  - id: integer_overflow_on_insert
+    group: types
+    setup:
+      - "DROP TABLE IF EXISTS probe_ovf"
+      - "CREATE TABLE probe_ovf (n SMALLINT)"
+    action: "INSERT INTO probe_ovf VALUES (99999)"
+    observe: "SELECT n FROM probe_ovf"
+    teardown: ["DROP TABLE IF EXISTS probe_ovf"]
+    expected_by_standard: "error"
+    why: >
+      Overflow that wraps or clamps instead of raising produces a number that
+      is wrong but plausible, which is the worst failure mode available.
+
+  - id: column_name_case_sensitivity
+    group: identifiers
+    setup:
+      - "DROP TABLE IF EXISTS probe_case"
+      - "CREATE TABLE probe_case (MyCol INTEGER)"
+      - "INSERT INTO probe_case VALUES (1)"
+    action: "SELECT mycol FROM probe_case"
+    observe: "SELECT COUNT(*) FROM probe_case"
+    teardown: ["DROP TABLE IF EXISTS probe_case"]
+    expected_by_standard: "unquoted identifiers fold; case-insensitive match"
+    why: >
+      Column-name casing is where dbt models break on migration. Delta tables
+      preserve the case in metadata; engines differ on whether lookup respects
+      it. A model that works in dev fails in the warehouse.
+
+  - id: implicit_widening_on_insert
+    group: types
+    setup:
+      - "DROP TABLE IF EXISTS probe_wide"
+      - "CREATE TABLE probe_wide (n INTEGER)"
+    action: "INSERT INTO probe_wide VALUES (3.7)"
+    observe: "SELECT n FROM probe_wide"
+    teardown: ["DROP TABLE IF EXISTS probe_wide"]
+    expected_by_standard: "error or round"
+    why: >
+      Inserting a float into an integer column: reject, truncate to 3, or round
+      to 4? All three exist in the wild. The difference is invisible until
+      someone sums the column.
+
+  - id: duplicate_insert_no_primary_key
+    group: constraints
+    setup:
+      - "DROP TABLE IF EXISTS probe_pk"
+      - "CREATE TABLE probe_pk (id INTEGER PRIMARY KEY)"
+      - "INSERT INTO probe_pk VALUES (1)"
+    action: "INSERT INTO probe_pk VALUES (1)"
+    observe: "SELECT COUNT(*) FROM probe_pk"
+    teardown: ["DROP TABLE IF EXISTS probe_pk"]
+    expected_by_standard: "error; 1 row"
+    why: >
+      Most lakehouse engines accept PRIMARY KEY syntax and enforce nothing —
+      the constraint is informational, used for query optimisation only. A
+      dimensional model that assumes uniqueness because the DDL declares it is
+      relying on a guarantee that was never made. This is the probe most likely
+      to diverge from a data modeller's expectations.
