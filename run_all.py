@@ -1,6 +1,14 @@
 """Run both probe suites and print the divergence matrices."""
 import sys
 
+# Load .env before engines read os.environ. Without this the Databricks
+# adapter reports "not configured" even with a correct .env sitting next to it.
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
 from semantics.engines import all_engines
 from semantics.run import (divergent, run_probes, run_stateful,
                            summarise_stateful)

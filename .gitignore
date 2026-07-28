@@ -2,3 +2,9 @@
 __pycache__/
 *.duckdb
 _delta/
+
+# Credentials. The Databricks token is a bearer credential — anyone with it
+# has your workspace. Never commit it.
+.env
+.env.*
+!.env.example
