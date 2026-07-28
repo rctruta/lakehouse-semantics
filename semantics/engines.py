@@ -175,7 +175,11 @@ class DatabricksSQL(Engine):
         self._con = None
 
     def available(self) -> bool:
-        if not all((self.host, self.path, self.token)):
+        # Token is optional: without one we fall back to OAuth U2M, which
+        # opens a browser to authenticate. Some workspaces have personal
+        # access tokens disabled entirely, so requiring a token here would
+        # report "not configured" for a perfectly usable workspace.
+        if not all((self.host, self.path)):
             return False
         try:
             import databricks.sql  # noqa: F401
@@ -186,11 +190,16 @@ class DatabricksSQL(Engine):
     def run(self, sql: str) -> Result:
         from databricks import sql as dbsql
         if self._con is None:
-            self._con = dbsql.connect(
-                server_hostname=self.host,
-                http_path=self.path,
-                access_token=self.token,
-            )
+            kwargs = {"server_hostname": self.host, "http_path": self.path}
+            if self.token:
+                kwargs["access_token"] = self.token
+            else:
+                # User-to-machine OAuth: opens a browser once, then caches.
+                kwargs["auth_type"] = "databricks-oauth"
+            try:
+                self._con = dbsql.connect(**kwargs)
+            except Exception as e:
+                return Result("error", error=f"connect failed: {str(e).splitlines()[0]}")
         try:
             with self._con.cursor() as cur:
                 cur.execute(sql)
