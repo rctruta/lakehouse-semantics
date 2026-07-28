@@ -19,18 +19,22 @@ probes:
     group: constraints
     setup:
       - "DROP TABLE IF EXISTS probe_nn"
-      - "CREATE TABLE probe_nn (id INTEGER, name VARCHAR NOT NULL)"
+      - "CREATE TABLE probe_nn (id INTEGER, name VARCHAR(50) NOT NULL)"
     action: "INSERT INTO probe_nn VALUES (1, NULL)"
     observe: "SELECT COUNT(*) FROM probe_nn"
     teardown: ["DROP TABLE IF EXISTS probe_nn"]
     expected_by_standard: "error; 0 rows"
+    note: >
+      Uses VARCHAR(50) rather than bare VARCHAR: Databricks rejects an
+      unparameterised VARCHAR outright, which is its own portability finding
+      and would otherwise mask the constraint result behind a setup failure.
     why: >
       A NOT NULL column accepting NULL is a silent data-quality failure that
       every downstream consumer inherits. Delta enforces constraints at write
       time; some lakehouse formats historically did not, treating the schema as
       metadata rather than a contract.
 
-  - id: check_constraint_enforced
+  - id: check_constraint_inline
     group: constraints
     setup:
       - "DROP TABLE IF EXISTS probe_chk"
@@ -40,9 +44,28 @@ probes:
     teardown: ["DROP TABLE IF EXISTS probe_chk"]
     expected_by_standard: "error; 0 rows"
     why: >
-      CHECK constraint support is uneven across lakehouse engines. Where it is
-      accepted syntactically but not enforced, the schema documents a guarantee
-      that does not exist — worse than not declaring it.
+      CHECK declared inline in CREATE TABLE. Split from the ALTER TABLE path
+      below after an earlier version of this probe tested only the inline form
+      and concluded "Databricks does not enforce CHECK" — which is false.
+      Verified 2026-07-28 on a confirmed Delta table: the inline declaration is
+      accepted and the constraint is not registered, while the same constraint
+      added via ALTER TABLE is enforced. Two different claims; the probe now
+      keeps them apart.
+
+  - id: check_constraint_via_alter
+    group: constraints
+    setup:
+      - "DROP TABLE IF EXISTS probe_chk2"
+      - "CREATE TABLE probe_chk2 (id INTEGER, qty INTEGER)"
+      - "ALTER TABLE probe_chk2 ADD CONSTRAINT qty_pos CHECK (qty > 0)"
+    action: "INSERT INTO probe_chk2 VALUES (1, -5)"
+    observe: "SELECT COUNT(*) FROM probe_chk2"
+    teardown: ["DROP TABLE IF EXISTS probe_chk2"]
+    expected_by_standard: "error; 0 rows"
+    why: >
+      The same constraint added after table creation. Comparing this against
+      the inline probe isolates whether a difference is about CHECK support or
+      about which DDL path registers it.
 
   - id: varchar_length_overflow
     group: types

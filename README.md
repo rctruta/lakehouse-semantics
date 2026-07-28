@@ -24,29 +24,55 @@ It is also the more useful question. A query that is 20% slower costs money. A
 query that silently returns a different number costs trust, and nobody finds
 out until the number is in a board deck.
 
-## What it found (DuckDB, DuckDB+Delta, PostgreSQL)
+## What it found
 
-**5 divergences across 23 probes.** The two that matter most:
+23 probes over DuckDB, DuckDB+Delta, PostgreSQL and Databricks SQL.
+Divergences are recorded, not celebrated — several are documented vendor
+behaviour rather than discoveries, and the table says which.
 
-| probe | DuckDB | PostgreSQL |
-|---|---|---|
-| `SELECT 1/0` | `inf` | **raises** |
-| `SELECT 7/2` | `3.5` | **`3`** |
-| `SELECT '1' + 1` | **raises** | `2` |
-| `INSERT 'abcdef'` into `VARCHAR(3)` | **accepted, stored in full** | rejected |
+| probe | DuckDB | PostgreSQL | Databricks |
+|---|---|---|---|
+| `SELECT 1/0` | `inf` | raises | raises |
+| `SELECT 7/2` | `3.5` | `3` | `3.5` |
+| `SELECT '1' + 1` | raises | `2` | `2` |
+| `INSERT 3.7` into `INTEGER` | `4` | `4` | `3` |
+| `NULL` ordering, `ORDER BY x ASC` | last | last | **first** |
+| duplicate `PRIMARY KEY` | rejected | rejected | accepted |
+| `INSERT 'abcdef'` into `VARCHAR(3)` | accepted in full | rejected | rejected |
 
-`1/0 → inf` is the sharpest: a loud failure becomes a quiet wrong number that
-propagates through aggregates and lands in a dashboard looking plausible.
-`7/2` is integer-vs-float division — a per-unit metric silently off by a
-rounding on migration.
+**What is NOT a finding, stated plainly:** Databricks not enforcing
+`PRIMARY KEY` is [documented behaviour](https://docs.databricks.com/aws/en/tables/constraints)
+— PK, FK and UNIQUE are informational only, kept for query optimisation. An
+earlier version of this README presented that as a discovery. It is not.
 
-Note the direction reverses: DuckDB is stricter on string coercion, Postgres is
-stricter on division and length. Neither is "the strict engine".
+**What the probes did establish**, verified on a confirmed Delta table
+(`DESCRIBE DETAIL` reports `delta`): a `CHECK` constraint declared **inline in
+`CREATE TABLE`** is accepted and not enforced, while the same constraint added
+via **`ALTER TABLE ADD CONSTRAINT`** is enforced and raises
+`DELTA_VIOLATE_CONSTRAINT_WITH_VALUES`. The two DDL paths are now separate
+probes, because the first version tested only the inline form and concluded
+"Databricks does not enforce CHECK" — which the vendor documentation
+contradicts, and which was wrong.
+
+Note the direction of strictness reverses by probe: Databricks is stricter than
+DuckDB on `1/0` and on `VARCHAR` overflow, looser on constraints. There is no
+"strict engine", which is the main reason a matrix beats an opinion.
 
 **A confirmed non-finding:** `duckdb+delta` matches `duckdb` on all 23 probes.
-Reading through the Delta layer changes no SQL semantics — Delta is a storage
-concern, not an evaluation one. Expected, now verified, and it is the control
-arm that makes the Databricks column interpretable.
+Reading through the Delta layer changes no SQL semantics. That is the control
+arm, and it is what makes the Databricks column interpretable.
+
+## What this is and is not
+
+It is a **reproducible portability harness**: point it at engines, get a
+divergence matrix, re-run it after an upgrade. Useful as a migration checklist
+and a regression check.
+
+It is **not** a research discovery. The queries are deliberately trivial —
+that is the method, since simple probes isolate semantics — and much of what it
+surfaces is documented somewhere in a vendor manual. Its value is that it puts
+the differences in one automated, re-runnable place, and that it distinguishes
+`error` from `NULL` from `no rows` rather than flattening them.
 
 ## Two bugs this harness had, and what they cost
 

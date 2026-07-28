@@ -34,6 +34,20 @@ class Result:
         return "NULL" if self.value is None else str(self.value)
 
 
+def _first_line(exc: Exception) -> str:
+    """First NON-EMPTY line of an exception message.
+
+    Databricks errors begin with a blank line, so splitlines()[0] returned an
+    empty string and the report rendered "SETUP FAILED:" with no reason —
+    an instrument that fails without saying why. Found on the first real run
+    against a Databricks warehouse.
+    """
+    for line in str(exc).splitlines():
+        if line.strip():
+            return line.strip()
+    return exc.__class__.__name__
+
+
 def _fmt(rows) -> str | None:
     """Normalise a result set to a comparable string.
 
@@ -86,7 +100,7 @@ class DuckDB(Engine):
         try:
             return Result("ok", _fmt(self._con.execute(sql).fetchall()))
         except Exception as e:
-            return Result("error", error=str(e).splitlines()[0])
+            return Result("error", error=_first_line(e))
 
 
 class DuckDBDelta(DuckDB):
@@ -152,7 +166,7 @@ class Postgres(Engine):
         except Exception as e:
             # Postgres aborts the transaction on error; the connection is
             # discarded rather than reused so the next probe starts clean.
-            return Result("error", error=str(e).splitlines()[0])
+            return Result("error", error=_first_line(e))
         finally:
             conn.close()
 
@@ -206,7 +220,7 @@ class DatabricksSQL(Engine):
                 rows = cur.fetchall()
             return Result("ok", _fmt(rows))
         except Exception as e:
-            return Result("error", error=str(e).splitlines()[0])
+            return Result("error", error=_first_line(e))
 
 
 def all_engines() -> list[Engine]:
