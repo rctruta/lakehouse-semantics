@@ -29,19 +29,21 @@ out until the number is in a board deck.
 
 ## What it found
 
-23 probes over DuckDB, DuckDB+Delta, PostgreSQL and Databricks SQL.
-Divergences are recorded, not celebrated — several are documented vendor
-behaviour rather than discoveries, and the table says which.
+24 probes (16 scalar + 8 stateful) over DuckDB, DuckDB+Delta, Apache DataFusion,
+SQLite, PostgreSQL, and Databricks SQL. DuckDB, DataFusion, and SQLite run
+in-process on every CI build with zero external credentials. Divergences are
+recorded, not celebrated — several are documented vendor behaviour rather than
+discoveries, and the table says which.
 
-| probe | DuckDB | PostgreSQL | Databricks |
-|---|---|---|---|
-| `SELECT 1/0` | `inf` | raises | raises |
-| `SELECT 7/2` | `3.5` | `3` | `3.5` |
-| `SELECT '1' + 1` | raises | `2` | `2` |
-| `INSERT 3.7` into `INTEGER` | `4` | `4` | `3` |
-| `NULL` ordering, `ORDER BY x ASC` | last | last | **first** |
-| duplicate `PRIMARY KEY` | rejected | rejected | accepted |
-| `INSERT 'abcdef'` into `VARCHAR(3)` | accepted in full | rejected | rejected |
+| probe | DuckDB | DataFusion | SQLite | PostgreSQL | Databricks |
+|---|---|---|---|---|---|
+| `SELECT 1/0` | `inf` | raises | `NULL` | raises | raises |
+| `SELECT 7/2` | `3.5` | `3` | `3` | `3` | `3.5` |
+| `SELECT '1' + 1` | raises | raises | `2` | `2` | `2` |
+| `INSERT 3.7` into `INTEGER` | `4` | `3` | `3.7` | `4` | `3` |
+| `NULL` ordering, `ORDER BY x ASC` | last | last | syntax err (`VALUES`) | last | **first** |
+| duplicate `PRIMARY KEY` | rejected | accepted | rejected | rejected | accepted |
+| `INSERT 'abcdef'` into `VARCHAR(3)` | accepted in full | accepted in full | accepted in full | rejected | rejected |
 
 **What is NOT a finding, stated plainly:** Databricks not enforcing
 `PRIMARY KEY` is [documented behaviour](https://docs.databricks.com/aws/en/tables/constraints)
@@ -61,7 +63,7 @@ Note the direction of strictness reverses by probe: Databricks is stricter than
 DuckDB on `1/0` and on `VARCHAR` overflow, looser on constraints. There is no
 "strict engine", which is the main reason a matrix beats an opinion.
 
-**A confirmed non-finding:** `duckdb+delta` matches `duckdb` on all 23 probes.
+**A confirmed non-finding:** `duckdb+delta` matches `duckdb` on all 24 probes.
 Reading through the Delta layer changes no SQL semantics. That is the control
 arm, and it is what makes the Databricks column interpretable.
 
@@ -139,8 +141,20 @@ plus a deployed Publisher package. Not a config change. Deliberately not faked.
 
 - `probes/sql_semantics.yaml` — 16 scalar probes: three-valued logic,
   aggregates over emptiness, arithmetic, coercion, strings, grouping.
-- `probes/table_semantics.yaml` — 7 stateful probes: constraint enforcement,
-  type overflow, identifier casing. Where schema-as-contract meets reality.
+- `probes/table_semantics.yaml` — 8 stateful probes: inline vs. `ALTER TABLE`
+  constraint enforcement, type overflow, identifier casing. Where
+  schema-as-contract meets reality.
+
+## Verification & Security Posture
+
+- **Test suite (`tests/test_semantics.py`):** Verifies outcome rendering (`error`
+  vs. `NULL` vs. `<no rows>`), guards against both documented harness bugs
+  (Postgres `autocommit=True` and stateful observation rendering), and runs the
+  full 24-probe matrix across DuckDB, DataFusion, and SQLite.
+- **Level-4 Security Gate (`ai-sec-gate`):** Every PR and push runs 40-char
+  SHA-pinned GitHub Actions CI with `ruff` Bandit SAST (`S`), `gitleaks`,
+  `pip-audit` dependency auditing, and isolated red-team hook probes (`--prove`),
+  publishing the live posture badge to the `badges` branch.
 
 The stateful set is aimed at lakehouse engines specifically: most accept
 `PRIMARY KEY` and `CHECK` syntax while enforcing nothing, treating constraints
