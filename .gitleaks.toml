@@ -1,0 +1,14 @@
+title = "gitleaks defaults plus home-directory paths"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "absolute-home-path"
+description = "An absolute home-directory path in a tracked file"
+regex = '''(?:/Users/|/home/)[A-Za-z0-9._-]+|C:\\Users\\'''
+keywords = ["/users/", "/home/", "c:\\users\\"]
+
+[allowlist]
+description = "The file that defines the rule"
+paths = ['''(^|/)\.?gitleaks\.toml$''']

@@ -1,12 +1,15 @@
 # lakehouse-semantics
 
+[![CI](https://github.com/rctruta/lakehouse-semantics/actions/workflows/ci.yml/badge.svg)](https://github.com/rctruta/lakehouse-semantics/actions/workflows/ci.yml)
+[![Security Posture](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/rctruta/lakehouse-semantics/badges/sec-posture.json)](https://github.com/rctruta/lakehouse-semantics/actions/workflows/ci.yml)
+
 Identical SQL, executed on every engine, results compared. **Not a performance
 benchmark — a correctness one.**
 
 ```bash
-uv venv && uv pip install -r requirements.txt
+uv sync --extra dev
 export SEMANTICS_PG_DSN=postgresql://user:pw@localhost:5432/db   # optional
-python run_all.py
+.venv/bin/python run_all.py --json /tmp/matrix.json
 ```
 
 ## Why correctness and not speed
@@ -106,9 +109,11 @@ project exists to catch, and it did it first to itself.
 
 | engine | status |
 |---|---|
-| DuckDB | live |
+| DuckDB | live (in-process, CI) |
 | DuckDB + Delta extension | live (control arm) |
-| PostgreSQL | live |
+| Apache DataFusion | live (in-process Rust engine via Python bindings, CI) |
+| SQLite | live (stdlib in-memory baseline, CI) |
+| PostgreSQL | live (needs `SEMANTICS_PG_DSN`) |
 | Databricks SQL | adapter written; needs `DATABRICKS_SERVER_HOSTNAME`, `DATABRICKS_HTTP_PATH`, `DATABRICKS_TOKEN` |
 | Malloy (semantic layer) | designed, not built — see below |
 
