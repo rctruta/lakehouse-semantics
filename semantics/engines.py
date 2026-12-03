@@ -223,5 +223,65 @@ class DatabricksSQL(Engine):
             return Result("error", error=_first_line(e))
 
 
+class DataFusion(Engine):
+    """Apache DataFusion in-process SQL engine (Rust core via Python bindings).
+
+    Zero external infrastructure and fully deterministic, making it ideal as a
+    CI-reproducible analytical engine alongside DuckDB.
+    """
+    name = "datafusion"
+
+    def __init__(self):
+        self._ctx = None
+
+    def available(self) -> bool:
+        try:
+            import datafusion  # noqa: F401
+            return True
+        except ImportError:
+            return False
+
+    def run(self, sql: str) -> Result:
+        import datafusion
+        if self._ctx is None:
+            self._ctx = datafusion.SessionContext()
+        try:
+            batches = self._ctx.sql(sql).collect()
+            rows = []
+            for batch in batches:
+                cols = [col.to_pylist() for col in batch.columns]
+                rows.extend(zip(*cols, strict=True))
+            return Result("ok", _fmt(rows))
+        except Exception as e:
+            return Result("error", error=_first_line(e))
+
+
+class SQLite(Engine):
+    """Stdlib SQLite in-memory engine (zero dependencies, always available).
+
+    Provides an accessible baseline with dynamic typing and NULLS FIRST
+    ordering, ensuring multi-engine divergence is observable even in minimal
+    environments without remote warehouses.
+    """
+    name = "sqlite"
+
+    def __init__(self):
+        self._con = None
+
+    def available(self) -> bool:
+        return True
+
+    def run(self, sql: str) -> Result:
+        import sqlite3
+        if self._con is None:
+            self._con = sqlite3.connect(":memory:", isolation_level=None)
+        try:
+            cur = self._con.execute(sql)
+            rows = cur.fetchall() if cur.description else []
+            return Result("ok", _fmt(rows))
+        except Exception as e:
+            return Result("error", error=_first_line(e))
+
+
 def all_engines() -> list[Engine]:
-    return [DuckDB(), DuckDBDelta(), Postgres(), DatabricksSQL()]
+    return [DuckDB(), DuckDBDelta(), DataFusion(), SQLite(), Postgres(), DatabricksSQL()]
