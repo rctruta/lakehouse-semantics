@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/rctruta/lakehouse-semantics/actions/workflows/ci.yml/badge.svg)](https://github.com/rctruta/lakehouse-semantics/actions/workflows/ci.yml)
 [![Security Posture](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/rctruta/lakehouse-semantics/badges/sec-posture.json)](https://github.com/rctruta/lakehouse-semantics/actions/workflows/ci.yml)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-green.svg)](LICENSE)
 
 Identical SQL, executed on every engine, results compared. **Not a performance
 benchmark — a correctness one.**
@@ -160,3 +161,11 @@ The stateful set is aimed at lakehouse engines specifically: most accept
 `PRIMARY KEY` and `CHECK` syntax while enforcing nothing, treating constraints
 as optimiser hints. A dimensional model that assumes uniqueness because the DDL
 declares it is relying on a guarantee that was never made.
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE).
+
+---
+
+<sub>Workspace bootstrapped and hardened with <a href="https://github.com/rctruta/ai-agent-utils"><code>ai-agent-utils</code></a> (<a href="https://pypi.org/project/ai-agent-utils/">PyPI</a>).</sub>
